@@ -71,6 +71,8 @@ def config_hash(spec: SystemSpec, suite: Suite, judge_model: str) -> str:
         "suite_revision": getattr(suite, "revision", ""),
         "judge_model": judge_model,
     }
+    if spec.settings.get("enrich_exa_contents"):
+        payload["enrichment_version"] = 2  # Batched contents and reported costs.
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode())
     return digest.hexdigest()[:10]
 

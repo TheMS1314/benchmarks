@@ -10,9 +10,11 @@ API reference: https://exa.ai/docs/reference/search
 """
 
 import asyncio
+import math
 import os
 import time
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -118,7 +120,11 @@ class ExaSearcher(Searcher):
         )
 
     async def extract(self, url: str, query: str | None = None) -> list[SearchResult]:
-        payload: dict[str, Any] = {"urls": [url]}
+        data = await self._request("/contents", self._contents_payload([url], query))
+        return _parse_results(data)
+
+    def _contents_payload(self, urls: list[str], query: str | None = None) -> dict[str, Any]:
+        payload: dict[str, Any] = {"urls": urls}
 
         if self.extract_mode == "highlights":
             highlights_config: dict[str, Any] = {}
@@ -137,7 +143,35 @@ class ExaSearcher(Searcher):
             payload["maxAgeHours"] = self.max_age_hours
             payload["livecrawlTimeout"] = self.livecrawl_timeout
 
-        return _parse_results(await self._request("/contents", payload))
+        return payload
+
+    async def enrich(self, results: list[SearchResult]) -> tuple[float, bool]:
+        """Batch by exact URL. Missing pages keep their original search evidence."""
+        urls = list(dict.fromkeys(r.url for r in results if _fetchable(r.url)))
+        pages: dict[str, str] = {}
+        total = 0.0
+        known = True
+        for start in range(0, len(urls), 100):
+            batch = urls[start : start + 100]
+            data = await self._request("/contents", self._contents_payload(batch))
+            cost = _reported_cost(data)
+            if cost is None:
+                known = False
+            else:
+                total += cost
+
+            # Failed URLs may be absent and returned pages may be out of order.
+            failed = {s.get("id") for s in data.get("statuses") or [] if s.get("status") == "error"}
+            for raw, page in zip(data["results"], _parse_results(data), strict=True):
+                key = raw.get("id") if raw.get("id") in batch else page.url
+                if key in batch and key not in failed and page.content.strip():
+                    pages.setdefault(key, page.content)
+
+        for result in results:
+            if result.url in pages:
+                result.text = pages[result.url]
+                result.highlights = []
+        return total, known
 
     async def _request(self, endpoint: str, payload: dict[str, Any]) -> dict[str, Any]:
         """POST with exponential backoff on rate limits, server errors and timeouts."""
@@ -168,11 +202,24 @@ class ExaSearcher(Searcher):
         await self._client.aclose()
 
 
+def _fetchable(url: str) -> bool:
+    """Avoid rejecting an entire batch for a malformed ranked URL."""
+    if not url or len(url) > 2048 or any(c.isspace() for c in url):
+        return False
+    try:
+        parsed = urlsplit(url)
+        _ = parsed.port
+        return parsed.scheme in ("http", "https") and bool(parsed.hostname)
+    except ValueError:
+        return False
+
+
 def _reported_cost(data: dict[str, Any]) -> float | None:
     """Return the request cost Exa reports, if any."""
     cost = data.get("costDollars")
-    if isinstance(cost, dict) and isinstance(cost.get("total"), (int, float)):
-        return float(cost["total"])
+    total = cost.get("total") if isinstance(cost, dict) else None
+    if type(total) in (int, float) and math.isfinite(total) and total >= 0:
+        return float(total)
     return None
 
 

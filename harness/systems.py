@@ -205,15 +205,14 @@ class System:
             assert self._searcher is not None
             response = await self._searcher.run(task.problem, self.num_results)
             rows = response.results
-            if self._enrichment is not None:
-                await enrich_results(rows, self._enrichment)
+            cost, known = await enrich_results(response, self._enrichment)
             return {
                 "answer": "",
                 "results": [asdict(r) for r in rows],
                 "model_cost_usd": 0.0,
-                "search_cost_usd": response.cost_usd or 0.0,
-                "total_cost_usd": response.cost_usd or 0.0,
-                "cost_known": response.cost_usd is not None and not self.enrich_exa_contents,
+                "search_cost_usd": cost,
+                "total_cost_usd": cost,
+                "cost_known": known,
                 "num_searches": 1,
                 "latency_ms": (time.monotonic() - start) * 1000,
             }

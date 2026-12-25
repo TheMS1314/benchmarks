@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from harness.llm.clients import ModelClient, create_client
-from harness.searchers import Searcher, SearchResponse, SearchResult
+from harness.searchers import Searcher, SearchResponse
 from harness.tools import normalize_results
 
 RAG_SYSTEM_PROMPT = """You are a tabula rasa answer-synthesis engine. You have NO internal knowledge
@@ -64,13 +64,16 @@ class RAGResult:
         return {**asdict(self), "total_cost_usd": self.total_cost_usd}
 
 
-async def enrich_results(results: list[SearchResult], extractor: Searcher) -> None:
-    """Add full page text while preserving ranked URLs and provider metadata."""
-    for result in results:
-        fetched = await extractor.extract(result.url)
-        if fetched:
-            result.text = fetched[0].content or result.content
-            result.highlights = []
+async def enrich_results(
+    response: SearchResponse, extractor: Searcher | None
+) -> tuple[float, bool]:
+    """Preserve known charges even when one part of retrieval has no price."""
+    cost = response.cost_usd or 0.0
+    known = response.cost_usd is not None
+    if extractor is None:
+        return cost, known
+    extra, complete = await extractor.enrich(response.results)
+    return cost + extra, known and complete
 
 
 class SingleStepRAG:
@@ -102,8 +105,7 @@ class SingleStepRAG:
             response = SearchResponse(
                 results=await self.searcher.extract(url, query=question), queries=[url]
             )
-        if self.enrichment is not None:
-            await enrich_results(response.results, self.enrichment)
+        search_cost, cost_known = await enrich_results(response, self.enrichment)
         kept, skipped = normalize_results(response.results)
         citations = [
             {
@@ -140,10 +142,8 @@ class SingleStepRAG:
             citations=citations,
             search_queries=response.queries,
             model_cost_usd=generation.cost_usd or 0.0,
-            search_cost_usd=response.cost_usd or 0.0,
-            cost_known=generation.cost_usd is not None
-            and response.cost_usd is not None
-            and self.enrichment is None,
+            search_cost_usd=search_cost,
+            cost_known=generation.cost_usd is not None and cost_known,
             usage=generation.usage.to_dict(),
             latency_ms=(time.monotonic() - start) * 1000,
             messages=messages,

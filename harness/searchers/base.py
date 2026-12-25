@@ -80,5 +80,14 @@ class Searcher(ABC):
     async def extract(self, url: str, query: str | None = None) -> list[SearchResult]:
         raise NotImplementedError(f"{self.__class__.__name__} does not support URL extraction")
 
+    async def enrich(self, results: list[SearchResult]) -> tuple[float, bool]:
+        """Fill ranked rows in place and return known USD spend and its completeness."""
+        for result in results:
+            fetched = await self.extract(result.url)
+            if fetched:
+                result.text = fetched[0].content or result.content
+                result.highlights = []
+        return 0.0, not results  # Individual extracts do not report costs.
+
     async def close(self) -> None:
         """Release network resources. Safe to call more than once."""

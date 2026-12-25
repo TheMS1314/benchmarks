@@ -175,6 +175,14 @@ The eleven primary API presets below each have `scout-`, `rag-` and `search-` va
 URL extraction supports Exa, Parallel and Claude. Set the corresponding `PERPLEXITY_API_KEY`,
 `PARALLEL_API_KEY`, `BRAVE_SEARCH_API_KEY`, `TAVILY_API_KEY` or `ANTHROPIC_API_KEY` when using them.
 
+For Search and RAG, `--enrich-exa-contents` fetches page text with Exa
+(`EXA_API_KEY`). Each task sends up to 100 distinct URLs per
+[contents request](https://exa.ai/docs/reference/get-contents). Original ranks,
+URLs and metadata are preserved. Missing or empty pages retain their search
+evidence. Reported contents charges count toward search cost. Missing prices
+mark the total incomplete. Enriched runs use a new cache key. Batching reduces
+requests, but page-based charges still apply to each distinct page fetched.
+
 Tavily uses advanced search with 10 results by default, returning provider snippets
 and publication dates. It requests no generated answer or full-page extraction.
 Costs use reported credits at the [pay-as-you-go rate](https://docs.tavily.com/documentation/api-credits)
